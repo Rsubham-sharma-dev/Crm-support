@@ -1,0 +1,44 @@
+# Dependencies
+**/node_modules/
+
+# Compiled output and frontend tooling caches
+dist/
+build/
+coverage/
+.vite/
+*.tsbuildinfo
+
+# Local environment and secrets (keep example templates)
+.env*
+!.env.example
+!.env.*.example
+
+# Logs and package-manager debug files
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Browser automation and generated previews
+.playwright-mcp/
+playwright-report/
+test-results/
+
+# Local databases and temporary files
+*.sqlite
+*.sqlite3
+*.db
+.tmp/
+tmp/
+temp/
+
+# Operating system and editor files
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
