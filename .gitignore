@@ -25,6 +25,9 @@ pnpm-debug.log*
 playwright-report/
 test-results/
 
+# Local study notes
+STUDY_GUIDE.md
+
 # Local databases and temporary files
 *.sqlite
 *.sqlite3
@@ -42,3 +45,4 @@ Desktop.ini
 *.swp
 *.swo
 *~
+STUDY_GUIDE.md
