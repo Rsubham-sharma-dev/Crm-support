@@ -1,25 +1,23 @@
-import { Request, Response, NextFunction } from 'express';
+import { Request, Response, NextFunction } from "express";
 
-// One central place for errors. When a route calls next(error),
-// Express skips everything else and lands here.
-// (Express recognises error middleware by its 4 parameters.)
+// Central error handler. Express recognizes it because it has 4 parameters.
+// Route handlers call next(err) and this decides the response format.
 export function errorHandler(
-  err: Error,
-  req: Request,
+  err: any,
+  _req: Request,
   res: Response,
-  next: NextFunction
+  _next: NextFunction
 ) {
   console.error(err);
 
-  // Postgres error code 23505 = unique_violation (e.g. duplicate email)
-  const code = (err as any).code;
-  if (code === '23505') {
-    return res.status(400).json({ error: 'That email is already in use.' });
+  // 23505 = unique violation, e.g. two customers with the same email
+  if (err && err.code === "23505") {
+    return res.status(409).json({ error: "Already exists (duplicate value)" });
   }
-  // 23503 = foreign_key_violation (e.g. customer_id that does not exist)
-  if (code === '23503') {
-    return res.status(400).json({ error: 'Related record does not exist.' });
+  // 23503 = foreign key violation, e.g. ticket for a customer that does not exist
+  if (err && err.code === "23503") {
+    return res.status(400).json({ error: "Referenced record does not exist" });
   }
 
-  return res.status(500).json({ error: 'Something went wrong on the server.' });
+  res.status(500).json({ error: "Internal server error" });
 }

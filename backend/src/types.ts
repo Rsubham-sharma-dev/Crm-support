@@ -1,18 +1,13 @@
-// Shared TypeScript types for the whole backend.
-//
-// An "interface" describes the shape of an object: which fields it has
-// and what type each field is. If you try to use a field that is not
-// listed here, TypeScript shows an error before you even run the code.
-
-// A "union type": status can ONLY be one of these four strings.
-export type TicketStatus = 'open' | 'in_progress' | 'resolved' | 'closed';
-export type TicketPriority = 'low' | 'medium' | 'high' | 'urgent';
+// Shared shapes for the whole backend.
+// Union types mean a status can ONLY be one of these exact strings.
+export type TicketStatus = "open" | "in_progress" | "resolved" | "closed";
+export type Priority = "low" | "medium" | "high" | "urgent";
 
 export interface Customer {
   id: number;
   name: string;
   email: string;
-  phone: string | null; // "string | null" = either text, or no value
+  phone: string | null;
   company: string | null;
   created_at: string;
 }
@@ -21,28 +16,39 @@ export interface Agent {
   id: number;
   name: string;
   email: string;
+  created_at: string;
 }
 
 export interface Ticket {
   id: number;
-  customer_id: number;
-  agent_id: number | null; // null = nobody assigned yet
   title: string;
-  description: string;
+  description: string | null;
   status: TicketStatus;
-  priority: TicketPriority;
+  priority: Priority;
+  customer_id: number;
+  agent_id: number | null;
+  customer_name: string; // comes from JOIN with customers
+  agent_name: string | null; // comes from LEFT JOIN with agents
   created_at: string;
   updated_at: string;
-  // These two come from JOINs in the ticket list query, so they are
-  // not columns on the tickets table itself.
-  customer_name?: string; // "?" means the field is optional
-  agent_name?: string | null;
+}
+
+// Login roles. superadmin > admin > sales_agent.
+export type Role = "superadmin" | "admin" | "sales_agent";
+
+export interface User {
+  id: number;
+  name: string;
+  email: string;
+  role: Role;
+  created_at: string;
+  // password_hash exists in the database but is never sent to clients
 }
 
 export interface Comment {
   id: number;
   ticket_id: number;
-  author_name: string;
-  message: string;
+  author: string;
+  body: string;
   created_at: string;
 }

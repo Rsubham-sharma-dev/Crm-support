@@ -1,103 +1,72 @@
-import { Router, Request, Response, NextFunction } from 'express';
-import { pool } from '../db';
-import { Customer, Ticket } from '../types';
-import { allowRoles } from '../middleware/auth';
+import { Router, Request, Response, NextFunction } from "express";
+import { pool } from "../db";
+import { Customer } from "../types";
+import { requireRole } from "../middleware/auth";
 
-export const customersRouter = Router();
+const router = Router();
 
-// GET /api/customers            -> all customers
-// GET /api/customers?search=rav -> only customers matching "rav"
-customersRouter.get('/', async (req: Request, res: Response, next: NextFunction) => {
+// GET /api/customers  -> all customers, newest first
+router.get("/", async (_req: Request, res: Response, next: NextFunction) => {
   try {
-    const search = (req.query.search as string) || '';
-
-    // $1 is a placeholder. The value is sent separately, so user input
-    // can never change the SQL itself. This prevents SQL injection.
     const result = await pool.query<Customer>(
-      `SELECT * FROM customers
-       WHERE name ILIKE $1 OR email ILIKE $1 OR company ILIKE $1
-       ORDER BY created_at DESC`,
-      [`%${search}%`]
+      "SELECT * FROM customers ORDER BY created_at DESC"
     );
-
     res.json(result.rows);
   } catch (err) {
-    next(err); // hand the error to errorHandler middleware
+    next(err);
   }
 });
 
-// POST /api/customers  { name, email, phone?, company? }
-customersRouter.post('/', allowRoles('admin','manager'), async (req: Request, res: Response, next: NextFunction) => {
+// POST /api/customers  -> create one customer
+router.post("/", async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { name, email, phone, company } = req.body;
+    const { name, email, phone, company } = req.body ?? {};
 
-    // Simple manual validation: check required fields are present.
+    // Validation in the app gives a clear error message.
+    // The database UNIQUE constraint on email is the final guarantee.
     if (!name || !email) {
-      return res.status(400).json({ error: 'name and email are required.' });
+      return res.status(400).json({ error: "name and email are required" });
     }
-    if (!email.includes('@')) {
-      return res.status(400).json({ error: 'email must contain @.' });
+    if (!String(email).includes("@")) {
+      return res.status(400).json({ error: "email must contain @" });
     }
 
+    // $1, $2... are placeholders. Values are sent separately and are
+    // never treated as SQL, which prevents SQL injection.
     const result = await pool.query<Customer>(
       `INSERT INTO customers (name, email, phone, company)
-       VALUES ($1, $2, $3, $4)
-       RETURNING *`,
+       VALUES ($1, $2, $3, $4) RETURNING *`,
       [name, email, phone || null, company || null]
     );
-
-    // 201 = Created. RETURNING * gives back the inserted row (with its id).
     res.status(201).json(result.rows[0]);
   } catch (err) {
     next(err);
   }
 });
 
-// GET /api/customers/:id  -> one customer + all their tickets
-customersRouter.get('/:id', async (req: Request, res: Response, next: NextFunction) => {
+// PUT /api/customers/:id  -> update one customer
+router.put("/:id", async (req: Request, res: Response, next: NextFunction) => {
   try {
     const id = Number(req.params.id);
-
-    const customerResult = await pool.query<Customer>(
-      'SELECT * FROM customers WHERE id = $1',
-      [id]
-    );
-    if (customerResult.rows.length === 0) {
-      return res.status(404).json({ error: 'Customer not found.' });
+    if (Number.isNaN(id)) {
+      return res.status(400).json({ error: "Invalid customer id" });
     }
-
-    const ticketsResult = await pool.query<Ticket>(
-      'SELECT * FROM tickets WHERE customer_id = $1 ORDER BY created_at DESC',
-      [id]
-    );
-
-    // Spread the customer fields and add a tickets array next to them.
-    res.json({ ...customerResult.rows[0], tickets: ticketsResult.rows });
-  } catch (err) {
-    next(err);
-  }
-});
-
-// PUT /api/customers/:id  { name, email, phone?, company? }
-customersRouter.put('/:id', allowRoles('admin','manager'), async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const id = Number(req.params.id);
-    const { name, email, phone, company } = req.body;
-
+    const { name, email, phone, company } = req.body ?? {};
     if (!name || !email) {
-      return res.status(400).json({ error: 'name and email are required.' });
+      return res.status(400).json({ error: "name and email are required" });
+    }
+    if (!String(email).includes("@")) {
+      return res.status(400).json({ error: "email must contain @" });
     }
 
     const result = await pool.query<Customer>(
       `UPDATE customers
        SET name = $1, email = $2, phone = $3, company = $4
-       WHERE id = $5
-       RETURNING *`,
+       WHERE id = $5 RETURNING *`,
       [name, email, phone || null, company || null, id]
     );
-
     if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Customer not found.' });
+      return res.status(404).json({ error: "Customer not found" });
     }
     res.json(result.rows[0]);
   } catch (err) {
@@ -106,18 +75,25 @@ customersRouter.put('/:id', allowRoles('admin','manager'), async (req: Request, 
 });
 
 // DELETE /api/customers/:id
-// Their tickets and comments are deleted automatically (ON DELETE CASCADE).
-customersRouter.delete('/:id', allowRoles('admin'), async (req: Request, res: Response, next: NextFunction) => {
+// The customer's tickets are deleted too (ON DELETE CASCADE in the schema).
+// Only admins can delete. Sales agents get 403 here.
+router.delete("/:id", requireRole("superadmin", "admin"), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const id = Number(req.params.id);
-
-    const result = await pool.query('DELETE FROM customers WHERE id = $1', [id]);
-
-    if (result.rowCount === 0) {
-      return res.status(404).json({ error: 'Customer not found.' });
+    if (Number.isNaN(id)) {
+      return res.status(400).json({ error: "Invalid customer id" });
     }
-    res.json({ message: 'Customer deleted.' });
+    const result = await pool.query(
+      "DELETE FROM customers WHERE id = $1 RETURNING id",
+      [id]
+    );
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: "Customer not found" });
+    }
+    res.json({ message: "Customer deleted" });
   } catch (err) {
     next(err);
   }
 });
+
+export default router;

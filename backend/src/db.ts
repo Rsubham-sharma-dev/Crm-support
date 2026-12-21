@@ -1,9 +1,12 @@
-import 'dotenv/config'; // loads variables from the .env file
-import { Pool } from 'pg';
+import { Pool } from "pg";
+import dotenv from "dotenv";
 
-// A Pool keeps a few database connections open and reuses them,
-// instead of opening a brand-new connection for every request.
-// The whole app shares this one pool.
-export const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-});
+dotenv.config();
+
+if (!process.env.DATABASE_URL) {
+  throw new Error("DATABASE_URL is missing. Set it in backend/.env");
+}
+
+// One pool for the whole app. A pool keeps a few database connections
+// open and reuses them, instead of connecting again on every request.
+export const pool = new Pool({ connectionString: process.env.DATABASE_URL });

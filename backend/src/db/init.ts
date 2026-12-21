@@ -1,139 +1,139 @@
-import 'dotenv/config';
-import { pool } from '../db';
-import { randomBytes, scryptSync } from 'crypto';
+import bcrypt from "bcryptjs";
+import { pool } from "../db";
 
-// Run once with:  npm run db:init
-// It DROPS the tables if they exist, recreates them, and inserts
-// sample data. Safe to re-run whenever you want a clean start.
-
-const schema = `
-DROP TABLE IF EXISTS comments;
-DROP TABLE IF EXISTS tickets;
-DROP TABLE IF EXISTS customers;
-DROP TABLE IF EXISTS agents;
-DROP TABLE IF EXISTS users;
-
-CREATE TABLE users (
-  id SERIAL PRIMARY KEY,
-  name VARCHAR(100) NOT NULL,
-  email VARCHAR(150) UNIQUE NOT NULL,
-  password_hash TEXT NOT NULL,
-  role VARCHAR(20) NOT NULL CHECK (role IN ('admin', 'manager', 'agent')),
-  created_at TIMESTAMP DEFAULT NOW()
-);
-
--- People who raise support issues.
-CREATE TABLE customers (
-  id SERIAL PRIMARY KEY,
-  name VARCHAR(100) NOT NULL,
-  email VARCHAR(150) UNIQUE NOT NULL,
-  phone VARCHAR(20),
-  company VARCHAR(100),
-  created_at TIMESTAMP DEFAULT NOW()
-);
-
--- Support team members who solve tickets.
-CREATE TABLE agents (
-  id SERIAL PRIMARY KEY,
-  name VARCHAR(100) NOT NULL,
-  email VARCHAR(150) UNIQUE NOT NULL
-);
-
--- One support issue. customer_id links the ticket to its customer,
--- agent_id links it to the agent solving it (NULL = unassigned).
-CREATE TABLE tickets (
-  id SERIAL PRIMARY KEY,
-  customer_id INT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
-  agent_id INT REFERENCES agents(id) ON DELETE SET NULL,
-  title VARCHAR(200) NOT NULL,
-  description TEXT NOT NULL,
-  status VARCHAR(20) NOT NULL DEFAULT 'open'
-    CHECK (status IN ('open', 'in_progress', 'resolved', 'closed')),
-  priority VARCHAR(10) NOT NULL DEFAULT 'medium'
-    CHECK (priority IN ('low', 'medium', 'high', 'urgent')),
-  created_at TIMESTAMP DEFAULT NOW(),
-  updated_at TIMESTAMP DEFAULT NOW()
-);
-
--- Conversation on a ticket (replies from agents and customers).
-CREATE TABLE comments (
-  id SERIAL PRIMARY KEY,
-  ticket_id INT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
-  author_name VARCHAR(100) NOT NULL,
-  message TEXT NOT NULL,
-  created_at TIMESTAMP DEFAULT NOW()
-);
-`;
-
-const seed = `
-INSERT INTO agents (name, email) VALUES
-  ('Priya Nair', 'priya@support.com'),
-  ('Arjun Mehta', 'arjun@support.com'),
-  ('Sara Thomas', 'sara@support.com');
-
-INSERT INTO customers (name, email, phone, company) VALUES
-  ('Ravi Kumar', 'ravi@acmetech.com', '9876543210', 'Acme Tech'),
-  ('Ananya Sharma', 'ananya@brightlabs.io', '9123456780', 'Bright Labs'),
-  ('Mohammed Faiz', 'faiz@shopkart.in', '9988776655', 'ShopKart'),
-  ('Divya Reddy', 'divya@healthplus.com', '9001122334', 'HealthPlus'),
-  ('Karan Patel', 'karan@finflow.app', '9554433221', 'FinFlow');
-
--- Customer and agent ids are 1..5 / 1..3 in insertion order.
-INSERT INTO tickets (customer_id, agent_id, title, description, status, priority) VALUES
-  (1, 1, 'Cannot log in after password reset',
-   'I reset my password using the email link, but login still says invalid credentials. Tried twice.',
-   'in_progress', 'high'),
-  (2, NULL, 'Charged twice for the same order',
-   'My card was charged two times for order #4521. Please refund the duplicate charge.',
-   'open', 'urgent'),
-  (3, 2, 'App crashes when opening reports page',
-   'Every time I open the reports page the app closes. Android 14, app version 3.2.1.',
-   'in_progress', 'high'),
-  (4, NULL, 'How do I export patient data to CSV?',
-   'We need a monthly CSV export for our records. I cannot find the export option in settings.',
-   'open', 'low'),
-  (5, 3, 'Refund not received after 10 days',
-   'Refund for the cancelled subscription was promised in 5 days. It has been 10 days and nothing arrived.',
-   'open', 'medium'),
-  (1, 1, 'Invoice shows wrong GST number',
-   'Our GST number on last month''s invoice is incorrect. Please reissue it with the correct number.',
-   'resolved', 'medium'),
-  (2, 3, 'Team member cannot access shared workspace',
-   'I invited a teammate but she gets an access denied error when opening the workspace.',
-   'resolved', 'medium'),
-  (3, 2, 'Feature request: dark mode',
-   'Our team works night shifts. A dark mode option would really help.',
-   'closed', 'low');
-
-INSERT INTO comments (ticket_id, author_name, message) VALUES
-  (1, 'Priya Nair', 'Hi Ravi, sorry for the trouble. Can you try clearing your browser cache and logging in again?'),
-  (1, 'Ravi Kumar', 'Tried that, still the same error on Chrome and Firefox.'),
-  (1, 'Priya Nair', 'Thanks for checking. I found an issue with reset links expiring early — our team is fixing it today.'),
-  (3, 'Arjun Mehta', 'Hi Faiz, we reproduced the crash. It happens when a report has more than 1000 rows. Fix is in progress.'),
-  (6, 'Priya Nair', 'Corrected invoice has been emailed to you. Please confirm it looks right.'),
-  (6, 'Ravi Kumar', 'Received, looks correct now. Thank you!');
-`;
-
+// Creates the tables and fills them with sample data.
+// Safe to re-run any time: it drops the old tables first.
+// Run it with: npm run db:init
 async function init() {
-  try {
-    await pool.query(schema);
-    await pool.query(seed);
-    for (const user of [
-      { name: 'Alex Morgan', email: 'admin@support.com', password: 'Admin123!', role: 'admin' },
-      { name: 'Priya Nair', email: 'priya@support.com', password: 'Agent123!', role: 'agent' },
-      { name: 'Jordan Lee', email: 'manager@support.com', password: 'Manager123!', role: 'manager' },
-    ]) {
-      const salt = randomBytes(16).toString('hex');
-      const password_hash = `${salt}:${scryptSync(user.password, salt, 64).toString('hex')}`;
-      await pool.query('INSERT INTO users (name,email,password_hash,role) VALUES ($1,$2,$3,$4)', [user.name,user.email,password_hash,user.role]);
-    }
-    console.log('Database ready: tables created and sample data inserted.');
-  } catch (err) {
-    console.error('Database init failed:', err);
-    process.exit(1);
-  } finally {
-    await pool.end(); // close connections so the script can exit
-  }
+  await pool.query(`
+    DROP TABLE IF EXISTS sessions, users, comments, tickets, customers, agents CASCADE;
+
+    CREATE TABLE users (
+      id SERIAL PRIMARY KEY,
+      name TEXT NOT NULL,
+      email TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('superadmin', 'admin', 'sales_agent')),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+
+    CREATE TABLE sessions (
+      id SERIAL PRIMARY KEY,
+      user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      jti TEXT NOT NULL UNIQUE,
+      user_agent TEXT,
+      expires_at TIMESTAMPTZ NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+
+    CREATE TABLE customers (
+      id SERIAL PRIMARY KEY,
+      name TEXT NOT NULL,
+      email TEXT NOT NULL UNIQUE,
+      phone TEXT,
+      company TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+
+    CREATE TABLE agents (
+      id SERIAL PRIMARY KEY,
+      name TEXT NOT NULL,
+      email TEXT NOT NULL UNIQUE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+
+    CREATE TABLE tickets (
+      id SERIAL PRIMARY KEY,
+      title TEXT NOT NULL,
+      description TEXT,
+      status TEXT NOT NULL DEFAULT 'open'
+        CHECK (status IN ('open', 'in_progress', 'resolved', 'closed')),
+      priority TEXT NOT NULL DEFAULT 'medium'
+        CHECK (priority IN ('low', 'medium', 'high', 'urgent')),
+      customer_id INT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+      agent_id INT REFERENCES agents(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+
+    CREATE TABLE comments (
+      id SERIAL PRIMARY KEY,
+      ticket_id INT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+      author TEXT NOT NULL,
+      body TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+  `);
+  // ON DELETE CASCADE  = delete the customer, their tickets go too.
+  // ON DELETE SET NULL = delete the agent, tickets stay but unassigned.
+
+  // Seed login accounts. Password for all three: password123
+  // Only the bcrypt HASH is stored — never the plain password.
+  // Change these passwords before any real deployment.
+  const passwordHash = await bcrypt.hash("password123", 10);
+  await pool.query(
+    `INSERT INTO users (name, email, password_hash, role) VALUES
+     ('Super Admin', 'superadmin@example.com', $1, 'superadmin'),
+     ('Admin', 'admin@example.com', $1, 'admin'),
+     ('Sales Agent', 'salesagent@example.com', $1, 'sales_agent')`,
+    [passwordHash]
+  );
+
+  const agents = await pool.query(
+    `INSERT INTO agents (name, email) VALUES
+     ('Priya Nair', 'priya@supportdesk.io'),
+     ('Arun Kumar', 'arun@supportdesk.io'),
+     ('Sneha Reddy', 'sneha@supportdesk.io'),
+     ('Vikram Singh', 'vikram@supportdesk.io')
+     RETURNING id`
+  );
+
+  const customers = await pool.query(
+    `INSERT INTO customers (name, email, phone, company) VALUES
+     ('Rahul Mehta', 'rahul@brightretail.in', '+91 98200 11223', 'Bright Retail'),
+     ('Ananya Iyer', 'ananya@finlytic.com', '+91 99401 44556', 'Finlytic'),
+     ('Karthik Rao', 'karthik@logiq.in', NULL, 'Logiq'),
+     ('Meera Joshi', 'meera@craftly.co', '+91 98110 77889', 'Craftly'),
+     ('Deepak Shah', 'deepak@medserve.in', NULL, 'MedServe'),
+     ('Divya Pillai', 'divya@edunest.in', '+91 97420 33445', 'EduNest')
+     RETURNING id`
+  );
+
+  const a = agents.rows.map((r: any) => r.id);
+  const c = customers.rows.map((r: any) => r.id);
+
+  const tickets = await pool.query(
+    `INSERT INTO tickets (title, description, status, priority, customer_id, agent_id) VALUES
+     ('Login page shows blank screen', 'After entering the OTP the page goes white. Happens on Chrome and Edge.', 'open', 'urgent', $1, $2),
+     ('Invoice PDF not downloading', 'Clicking download does nothing on Chrome.', 'in_progress', 'high', $3, $4),
+     ('Password reset email delayed', 'Reset mail arrived after 40 minutes.', 'open', 'medium', $5, NULL),
+     ('Dashboard numbers look wrong', 'Sales total does not match the exported report.', 'open', 'high', $1, $6),
+     ('Add dark mode', 'Requesting a dark theme for night shifts.', 'open', 'low', $7, NULL),
+     ('Payment failed but amount deducted', 'UPI payment failed, money debited from account.', 'in_progress', 'urgent', $3, $2),
+     ('Export to Excel broken', 'Export button throws a 500 error.', 'resolved', 'medium', $5, $4),
+     ('Mobile app crashes on upload', 'App closes when uploading a profile photo.', 'open', 'high', $8, $6),
+     ('How to add team members?', 'Need steps to invite 5 teammates.', 'closed', 'low', $7, $4),
+     ('Slow report generation', 'Monthly report takes 3 minutes to load.', 'open', 'medium', $8, NULL)
+     RETURNING id`,
+    [c[0], a[0], c[1], a[1], c[2], a[2], c[3], c[4]]
+  );
+
+  const t = tickets.rows.map((r: any) => r.id);
+  await pool.query(
+    `INSERT INTO comments (ticket_id, author, body) VALUES
+     ($1, 'Priya Nair', 'Reproduced it on Chrome. Checking the OTP callback now.'),
+     ($1, 'Rahul Mehta', 'Thanks, our whole team is blocked on this.'),
+     ($2, 'Arun Kumar', 'Refund initiated from our side, 3-5 working days.'),
+     ($3, 'Arun Kumar', 'PDF service was down for 10 minutes, it is back now.')`,
+    [t[0], t[5], t[1]]
+  );
+
+  console.log("Database ready: 3 login users, 4 agents, 6 customers, 10 tickets, 4 comments.");
+  console.log("Logins (password: password123): superadmin@example.com / admin@example.com / salesagent@example.com");
+  await pool.end();
 }
 
-init();
+init().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

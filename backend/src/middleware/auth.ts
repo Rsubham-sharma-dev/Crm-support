@@ -1,47 +1,81 @@
-import { createHmac, timingSafeEqual } from 'crypto';
-import { Request, Response, NextFunction } from 'express';
-import { pool } from '../db';
+import { Request, Response, NextFunction } from "express";
+import jwt from "jsonwebtoken";
+import { pool } from "../db";
+import { Role } from "../types";
 
-export type Role = 'admin' | 'manager' | 'agent';
-export interface SessionUser { id: number; name: string; email: string; role: Role; }
-declare global { namespace Express { interface Request { user?: SessionUser } } }
-const secret = () => {
-  if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) throw new Error('JWT_SECRET must be configured in production.');
-  return process.env.JWT_SECRET || 'development-only-change-this-secret';
-};
-export function issueToken(user: SessionUser) {
-  const payload = Buffer.from(JSON.stringify({ ...user, exp: Date.now() + 7 * 86400000 })).toString('base64url');
-  return `${payload}.${createHmac('sha256', secret()).update(payload).digest('base64url')}`;
-}
-export function requireAuth(req: Request, res: Response, next: NextFunction) {
-  const token = req.headers.authorization?.replace(/^Bearer\s+/i, '');
-  if (!token) return res.status(401).json({ error: 'Please sign in to continue.' });
-  const [payload, signature] = token.split('.');
-  if (!payload || !signature) return res.status(401).json({ error: 'Invalid session.' });
-  const expected = createHmac('sha256', secret()).update(payload).digest();
-  let supplied: Buffer;
-  try { supplied = Buffer.from(signature, 'base64url'); } catch { return res.status(401).json({ error: 'Invalid session.' }); }
-  if (expected.length !== supplied.length || !timingSafeEqual(expected, supplied)) return res.status(401).json({ error: 'Invalid session.' });
-  try {
-    const user = JSON.parse(Buffer.from(payload, 'base64url').toString()) as SessionUser & { exp: number };
-    if (user.exp < Date.now()) return res.status(401).json({ error: 'Session expired. Please sign in again.' });
-    req.user = user; next();
-  } catch { return res.status(401).json({ error: 'Invalid session.' }); }
-}
-export function allowRoles(...roles: Role[]) {
-  return (req: Request, res: Response, next: NextFunction) => roles.includes(req.user?.role as Role)
-    ? next() : res.status(403).json({ error: 'Your role cannot perform this action.' });
+// The logged-in user we attach to every protected request.
+export interface AuthUser {
+  id: number;
+  name: string;
+  email: string;
+  role: Role;
 }
 
-export async function requireAssignedTicket(req: Request, res: Response, next: NextFunction) {
-  if (req.user?.role !== 'agent') return next();
+export interface AuthRequest extends Request {
+  user?: AuthUser;
+  sessionJti?: string;
+}
+
+export const JWT_SECRET = process.env.JWT_SECRET || "dev-secret-change-me";
+
+// How login works here (JWT + server-side sessions):
+// 1. Login checks the password against the bcrypt hash in the database.
+// 2. We sign a JWT containing the user id, role, and a session id (jti).
+// 3. We ALSO save that session id in the `sessions` table.
+// 4. Every protected request must pass BOTH checks: valid JWT signature
+//    AND the session row still exists. Logout deletes the row, so the
+//    token stops working immediately — pure JWT alone cannot do that.
+export async function requireAuth(
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+) {
   try {
-    const result = await pool.query(
-      `SELECT 1 FROM tickets t JOIN agents a ON a.id = t.agent_id
-       WHERE t.id = $1 AND LOWER(a.email) = LOWER($2)`,
-      [req.params.id, req.user.email]
+    // Token can come from the httpOnly cookie (browser) or
+    // the Authorization header (API clients like Postman).
+    const header = req.headers.authorization;
+    const token =
+      (req as any).cookies?.token ||
+      (header?.startsWith("Bearer ") ? header.slice(7) : null);
+
+    if (!token) {
+      return res.status(401).json({ error: "Not logged in" });
+    }
+
+    // Verify signature + expiry. Throws if tampered or expired.
+    const payload = jwt.verify(token, JWT_SECRET) as any;
+
+    // Verify the session is still alive in the database.
+    const session = await pool.query(
+      "SELECT id FROM sessions WHERE jti = $1 AND expires_at > now()",
+      [payload.jti]
     );
-    if (!result.rowCount) return res.status(404).json({ error: 'Ticket not found.' });
+    if (session.rows.length === 0) {
+      return res.status(401).json({ error: "Session expired, please log in again" });
+    }
+
+    req.user = {
+      id: payload.sub,
+      name: payload.name,
+      email: payload.email,
+      role: payload.role,
+    };
+    req.sessionJti = payload.jti;
     next();
-  } catch (error) { next(error); }
+  } catch (err) {
+    return res.status(401).json({ error: "Invalid or expired token" });
+  }
+}
+
+// Role check. Usage: requireRole("superadmin", "admin")
+// Must run AFTER requireAuth, because it reads req.user.
+export function requireRole(...roles: Role[]) {
+  return (req: AuthRequest, res: Response, next: NextFunction) => {
+    if (!req.user || !roles.includes(req.user.role)) {
+      return res
+        .status(403)
+        .json({ error: "You do not have permission to do this" });
+    }
+    next();
+  };
 }

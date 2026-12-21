@@ -1,40 +1,31 @@
-import express from 'express';
-import cors from 'cors';
-import { customersRouter } from './routes/customers';
-import { ticketsRouter, statsRouter } from './routes/tickets';
-import { agentsRouter } from './routes/agents';
-import { errorHandler } from './middleware/errorHandler';
-import { authRouter } from './routes/auth';
-import { requireAuth } from './middleware/auth';
-import { allowRoles } from './middleware/auth';
+import express from "express";
+import cors from "cors";
+import cookieParser from "cookie-parser";
+import authRouter from "./routes/auth";
+import customersRouter from "./routes/customers";
+import agentsRouter from "./routes/agents";
+import ticketsRouter from "./routes/tickets";
+import { requireAuth } from "./middleware/auth";
+import { errorHandler } from "./middleware/errorHandler";
 
-// app.ts builds the Express app. server.ts starts it.
-// Splitting them makes the app easy to import in tests later.
 const app = express();
 
-app.use(cors()); // allow the React page (different port) to call this API
-app.use(express.json()); // parse JSON request bodies into req.body
+// credentials: true lets the browser send the login cookie.
+// With credentials, the origin must be exact (not "*").
+app.use(cors({ origin: "http://localhost:5173", credentials: true }));
+app.use(express.json()); // read JSON request bodies into req.body
+app.use(cookieParser()); // read cookies into req.cookies
 
-// Quick check that the API is alive: GET http://localhost:4000/health
-app.get('/health', (req, res) => {
-  res.json({ status: 'ok' });
+app.get("/health", (_req, res) => {
+  res.json({ status: "ok" });
 });
 
-app.use('/api/auth/login', authRouter);
-app.use('/api', requireAuth);
+app.use("/api/auth", authRouter); // login is public, the rest checks inside
+// Everything below requires a logged-in user (JWT + live session).
+app.use("/api/customers", requireAuth, customersRouter);
+app.use("/api/agents", requireAuth, agentsRouter);
+app.use("/api/tickets", requireAuth, ticketsRouter);
 
-app.use('/api/stats', statsRouter);
-customersRouter.use(allowRoles('admin', 'manager'));
-app.use('/api/customers', customersRouter);
-app.use('/api/tickets', ticketsRouter);
-app.use('/api/agents', agentsRouter);
-
-// Unknown URL -> 404 JSON instead of Express's default HTML page
-app.use((req, res) => {
-  res.status(404).json({ error: 'Route not found.' });
-});
-
-// Error handler must be registered LAST.
-app.use(errorHandler);
+app.use(errorHandler); // always LAST: it catches errors from all routes above
 
 export default app;
