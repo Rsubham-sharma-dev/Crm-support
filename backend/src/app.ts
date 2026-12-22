@@ -10,9 +10,14 @@ import { errorHandler } from "./middleware/errorHandler";
 
 const app = express();
 
-// credentials: true lets the browser send the login cookie.
-// With credentials, the origin must be exact (not "*").
-app.use(cors({ origin: "http://localhost:5173", credentials: true }));
+// credentials: true lets the browser send the login cookie. With credentials,
+// the origin must be exact (not "*").
+app.use(
+  cors({
+    origin: process.env.FRONTEND_ORIGIN || "http://localhost:5173",
+    credentials: true,
+  })
+);
 app.use(express.json()); // read JSON request bodies into req.body
 app.use(cookieParser()); // read cookies into req.cookies
 

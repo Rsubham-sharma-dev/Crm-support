@@ -42,3 +42,8 @@ Desktop.ini
 *.swp
 *.swo
 *~
+.neon
+node_modules/
+
+.vercel
+.env*

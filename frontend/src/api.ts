@@ -2,7 +2,7 @@ import { Ticket, Customer, Agent, Comment, Stats, User, SessionInfo } from "./ty
 
 // All backend calls live in this one file. Components never call
 // fetch directly, they call api.something().
-const BASE = "http://localhost:4000";
+const BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:4000";
 
 // Generic helper: request<Ticket[]> means "the response is a Ticket array".
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
